@@ -1,0 +1,15 @@
+{
+  "name": "orio-mcp",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Tavily MCP server adapted to the self-hosted OrioSearch (Streamable HTTP, keyless), aggregated by MetaMCP",
+  "type": "module",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "1.26.0",
+    "express": "^4.21.2"
+  }
+}

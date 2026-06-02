@@ -1,0 +1,100 @@
+name: oriosearch
+
+# OrioSearch self-host — Tavily-compatible web search + extract, plus an MCP server
+# so your AI agents (Claude Code, Cursor…) get web search as a tool.
+#
+#   • orio-search : the engine (REST API /search + /extract). Built from upstream
+#                   github.com/vkfolio/orio-search. Backed by SearXNG + Redis.
+#   • orio-mcp    : an MCP server (tavily_search / tavily_extract) that calls the
+#                   engine. Point your MCP client at http://localhost:7710/mcp.
+#
+# SAFE BY DEFAULT: both ports bind to 127.0.0.1 (localhost only) — nothing is
+# reachable from your network/the Internet until you change that. To expose them,
+# read the "Exposing publicly" section of the README (enable auth first!).
+
+services:
+  searxng:
+    image: searxng/searxng:latest
+    container_name: orio-searxng
+    restart: unless-stopped
+    volumes:
+      - ./searxng/settings.yml:/etc/searxng/settings.yml:ro
+    networks: [orio]
+    healthcheck:
+      test: ["CMD", "wget", "--no-verbose", "--tries=1", "--spider", "http://localhost:8080/healthz"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+
+  redis:
+    image: redis:7-alpine
+    container_name: orio-redis
+    restart: unless-stopped
+    networks: [orio]
+    deploy:
+      resources:
+        limits:
+          memory: 256M
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+
+  orio-search:
+    build:
+      context: "https://github.com/vkfolio/orio-search.git#master"
+    container_name: orio-search
+    restart: unless-stopped
+    volumes:
+      - ./config.yaml:/app/config.yaml:ro
+    environment:
+      - ORIO_SEARCH_CONFIG=/app/config.yaml
+    # REST API. Bound to localhost by default — change to "8000:8000" to expose
+    # (and ENABLE auth in config.yaml first — see README).
+    ports:
+      - "127.0.0.1:8000:8000"
+    depends_on:
+      searxng:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    networks: [orio]
+    deploy:
+      resources:
+        limits:
+          memory: 1G
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request,sys;sys.exit(0 if urllib.request.urlopen('http://localhost:8000/health',timeout=3).status==200 else 1)"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 60s
+
+  orio-mcp:
+    build:
+      context: ./mcp
+    container_name: orio-mcp
+    restart: unless-stopped
+    environment:
+      - ORIO_BASE_URL=http://orio-search:8000
+      - PORT=7710
+    # MCP endpoint (Streamable HTTP). Bound to localhost — your agents on this host
+    # use http://localhost:7710/mcp. The MCP server has NO built-in auth, so if you
+    # expose it, put it behind your own reverse proxy + auth.
+    ports:
+      - "127.0.0.1:7710:7710"
+    depends_on:
+      orio-search:
+        condition: service_healthy
+    networks: [orio]
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:7710/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+
+networks:
+  orio: {}
